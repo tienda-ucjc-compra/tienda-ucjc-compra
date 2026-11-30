@@ -4,6 +4,11 @@ import { REBAJAS, precioRebajado } from './rebajas.js';
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
+// pedido-confirmado@2: como @1 pero con moneda (obligatoria) y campaña (opcional).
+// Se emite junto al @1, que sigue vigente: hay variantes de Datos que solo escuchan @1.
+// Va primero el @2: una Datos que escucha los dos se queda con el primero que le llega
+// (mismo pedidoId), y así guarda la versión con moneda y campaña.
+const EVT_PED2 = 'ucjc:compra:pedido-confirmado@2';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
 
@@ -204,6 +209,20 @@ class UcjcCompra extends HTMLElement {
       total: Number(this.#total().toFixed(2)),
       lineas,
     };
+
+    // @2 en la moneda actual del carrito (la última que llegó por moneda-cambiada@1):
+    // cada precio convertido y redondeado, y el total como suma de esas líneas para que cuadre
+    const moneda = this.#moneda;
+    const lineas2 = lineas.map((l) => ({ ...l, precio: this.#enMoneda(l.precio) }));
+    emitir(EVT_PED2, {
+      pedidoId,
+      usuarioId: detail.usuarioId,
+      creadoEn: detail.creadoEn,
+      total: redondear(lineas2.reduce((s, l) => s + l.precio * l.cantidad, 0)),
+      lineas: lineas2,
+      moneda,
+      ...(this.#campana?.codigo ? { campaña: String(this.#campana.codigo) } : {}),
+    });
 
     emitir(EVT_PED, detail);
 
