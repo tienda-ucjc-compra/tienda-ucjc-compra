@@ -248,6 +248,11 @@ class UcjcCompra extends HTMLElement {
   }
 }
 
-customElements.define('ucjc-compra', UcjcCompra);
+if (!customElements.get('ucjc-compra')) customElements.define('ucjc-compra', UcjcCompra);
 
-export default { nombre: 'compra', version: '0.2.0' };
+// Contrato de carga del shell: export por defecto { nombre, version }.
+// La versión la pone el workflow de release a partir del tag (v0.2.2 -> '0.2.2'); en local queda 'dev'.
+export default {
+  nombre: 'compra',
+  version: typeof __VERSION__ !== 'undefined' ? __VERSION__ : 'dev',
+};

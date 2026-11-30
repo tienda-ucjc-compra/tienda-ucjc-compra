@@ -7,7 +7,8 @@ describe('ucjc-compra', () => {
   });
 
   it('exporta metadatos de carga', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.2.0' });
+    // La versión la pone el workflow desde el tag; en los tests (sin tag) es 'dev'
+    expect(mod).toEqual({ nombre: 'compra', version: expect.any(String) });
   });
 
   it('registra el custom element', () => {
