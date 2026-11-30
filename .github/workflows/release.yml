@@ -15,7 +15,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci && npm run build
+      # Si falla algún test no se publica la release.
+      # La versión que exporta remote.js sale del tag: v0.2.2 -> 0.2.2
+      - run: npm ci && npm test && npm run build
+        env:
+          VITE_APP_VERSION: ${{ github.ref_name }}
       - name: Publicar dist/ en gh-pages/${{ github.ref_name }}/
         run: |
           git fetch origin gh-pages || true

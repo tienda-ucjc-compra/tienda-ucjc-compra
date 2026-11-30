@@ -4,57 +4,102 @@ import { REBAJAS, precioRebajado } from './rebajas.js';
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
+// pedido-confirmado@2: como @1 pero con moneda (obligatoria) y campaña (opcional).
+// Se emite junto al @1, que sigue vigente: hay variantes de Datos que solo escuchan @1.
+// Va primero el @2: una Datos que escucha los dos se queda con el primero que le llega
+// (mismo pedidoId), y así guarda la versión con moneda y campaña.
+const EVT_PED2 = 'ucjc:compra:pedido-confirmado@2';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
+const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
+
+// Contrato moneda-cambiada@1: Descubrimiento avisa de la moneda del catálogo (EUR, USD o GBP).
+// Los precios siguen llegando en euros por anadir-al-carrito@1, así que el carrito los convierte
+// para enseñarlos en la moneda del catálogo. USD usa el mismo tipo que el catálogo de Descubrimiento
+// (19,99 € -> 21,99 $); GBP no lo usa ningún catálogo todavía y queda con un tipo provisional.
+const TASAS = { EUR: 1, USD: 1.1, GBP: 0.85 };
+const redondear = (n) => Math.round(n * 100) / 100;
+const convertir = (euros, moneda) => redondear(euros * TASAS[moneda]);
+const formatear = (importe, moneda) => {
+  const n = importe.toFixed(2);
+  if (moneda === 'USD') return `$${n}`;
+  if (moneda === 'GBP') return `£${n}`;
+  return `${n} €`;
+};
+
+// Contrato ucjc-presentacion-campus@1 (regla 7): dentro de la tienda el shell deja window.ucjcCampus
+// con version '1'. Si no está (por ejemplo en la demo del repo), la pieza funciona igual con window.
+const campus = () => (window.ucjcCampus?.version === '1' ? window.ucjcCampus : null);
+
+function emitir(nombre, detail) {
+  const c = campus();
+  if (c) c.emitir(nombre, detail);
+  else window.dispatchEvent(new CustomEvent(nombre, { detail }));
+}
+
+// Devuelve la función que deja de escuchar, igual que ucjcCampus.escuchar (regla 6)
+function escuchar(nombre, manejador) {
+  const c = campus();
+  if (c) return c.escuchar(nombre, manejador);
+  window.addEventListener(nombre, manejador);
+  return () => window.removeEventListener(nombre, manejador);
+}
 
 // los textos que llegan por eventos se escapan antes de meterlos en el HTML
 const escapar = (t) =>
   String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const css = `
-  :host { display:block; font:15px/1.45 system-ui,sans-serif; color:#152033; }
-  .box { background:#f7f9fc; border:1px solid #d7dee8; border-radius:12px; padding:1rem 1.1rem; }
-  h2 { margin:0 0 .35rem; font-size:1.1rem; }
-  .meta { color:#5b677a; font-size:.85rem; margin-bottom:.75rem; }
+  /* Contrato ucjc-presentacion-campus@1: color, tipografía, radios y espaciados salen de las variables
+     --ucjc-* del shell (llegan al Shadow DOM por herencia). Los valores tras la coma son la reserva,
+     los mismos que comun/campus.css, por si la pieza se abre fuera de la tienda. */
+  :host { display:block; font-family:var(--ucjc-font-sans, "Segoe UI", sans-serif); font-size:15px; line-height:1.45; color:var(--ucjc-ink, #1a242c); }
+  .box { background:var(--ucjc-panel, #fbfcfb); border:1px solid var(--ucjc-edge, #d9e1dd); border-radius:var(--ucjc-radius, 6px); padding:var(--ucjc-space, 0.75rem) var(--ucjc-space-lg, 1.25rem); }
+  h2 { margin:0 0 .35rem; font-family:var(--ucjc-font-display, Georgia, serif); font-size:1.1rem; color:var(--ucjc-brand, #0b3d4a); }
+  .meta { color:var(--ucjc-muted, #5a6a76); font-size:.85rem; margin-bottom:var(--ucjc-space, 0.75rem); }
   ul { margin:.4rem 0 .8rem; padding-left:1.1rem; }
   li { margin:.2rem 0; }
   li.linea { list-style:none; display:grid; grid-template-columns:1fr auto auto auto; gap:.2rem .9rem; align-items:start; margin:.55rem 0; }
   ul.lineas { padding-left:0; }
   .nombre { word-break:break-word; }
   .unit { text-align:right; white-space:nowrap; }
-  .tachado { display:block; text-decoration:line-through; color:#5b677a; }
-  .desc { color:#c62828; font-weight:700; }
-  .dto { background:#c62828; color:#fff; font-weight:700; font-size:.8rem; border-radius:4px; padding:0 .3rem; margin-left:.35rem; }
+  .tachado { display:block; text-decoration:line-through; color:var(--ucjc-muted, #5a6a76); }
+  .desc { color:var(--ucjc-warn, #8a3a3a); font-weight:700; }
+  .dto { background:var(--ucjc-warn, #8a3a3a); color:var(--ucjc-panel, #fbfcfb); font-weight:700; font-size:.8rem; border-radius:var(--ucjc-radius, 6px); padding:0 .3rem; margin-left:.35rem; }
   .ctrl { display:flex; gap:.25rem; align-items:center; }
   .cant { min-width:1.6rem; text-align:center; font-weight:700; }
-  .ctrl button { padding:.1rem .5rem; min-width:1.8rem; background:#e7ecf3; color:#152033; }
-  .ctrl button.quitar { background:transparent; color:#c62828; font-weight:700; }
+  .ctrl button { padding:.1rem .5rem; min-width:1.8rem; background:var(--ucjc-mist, #e6ece8); color:var(--ucjc-ink, #1a242c); }
+  .ctrl button.quitar { background:transparent; color:var(--ucjc-warn, #8a3a3a); font-weight:700; }
   .sub { text-align:right; font-weight:700; white-space:nowrap; }
+  .total { color:var(--ucjc-brand, #0b3d4a); }
   .row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
-  button { font:inherit; border:0; border-radius:8px; padding:.45rem .85rem; cursor:pointer; background:#0f3d7a; color:#fff; }
-  button.sec { background:#e7ecf3; color:#152033; }
+  button { font:inherit; border:0; border-radius:var(--ucjc-radius, 6px); padding:.45rem .85rem; cursor:pointer; background:var(--ucjc-brand, #0b3d4a); color:var(--ucjc-panel, #fbfcfb); }
+  button:hover:not(:disabled) { background:var(--ucjc-brand-bright, #146b7a); }
+  button.sec { background:var(--ucjc-mist, #e6ece8); color:var(--ucjc-ink, #1a242c); }
+  button.sec:hover:not(:disabled) { background:var(--ucjc-edge, #d9e1dd); }
   button:disabled { opacity:.45; cursor:not-allowed; }
-  .ok { color:#0b6b3a; font-size:.85rem; min-height:1.2em; }
+  .ok { color:var(--ucjc-leaf, #2f6f4e); font-size:.85rem; min-height:1.2em; }
 
-  /* modo Black Friday: se activa al recibir campana-cambiada@1 con activa=true */
-  .box.bf { background:#111; border:2px solid #f5c400; color:#f2f2f2; }
-  .bf h2 { color:#f5c400; text-transform:uppercase; letter-spacing:.04em; }
-  .bf .meta, .bf .tachado { color:#b8b8b8; }
-  .bf .desc { color:#ff5a4f; }
-  .bf .dto { background:#ff5a4f; color:#111; }
-  .bf .ctrl button { background:#333; color:#f2f2f2; }
-  .bf .ctrl button.quitar { background:transparent; color:#ff5a4f; }
-  .bf .ok { color:#7ddc9b; }
-  .bf .aviso-error { color:#ff5a4f; }
-  .bf .total { color:#f5c400; font-size:1.1rem; }
-  .bf button { background:#f5c400; color:#111; font-weight:700; }
-  .bf button.sec { background:#333; color:#f2f2f2; }
+  /* modo Black Friday: se activa al recibir campana-cambiada@1 con activa=true.
+     Fondo de tinta y textos de panel; los acentos se mezclan desde las variables con color-mix. */
+  .box.bf { background:var(--ucjc-ink, #1a242c); border:2px solid var(--ucjc-panel, #fbfcfb); color:var(--ucjc-panel, #fbfcfb); }
+  .bf h2 { color:var(--ucjc-panel, #fbfcfb); text-transform:uppercase; letter-spacing:.04em; }
+  .bf .meta, .bf .tachado { color:color-mix(in srgb, var(--ucjc-panel, #fbfcfb) 70%, transparent); }
+  .bf .desc { color:color-mix(in srgb, var(--ucjc-warn, #8a3a3a) 45%, var(--ucjc-panel, #fbfcfb)); }
+  .bf .dto { background:color-mix(in srgb, var(--ucjc-warn, #8a3a3a) 45%, var(--ucjc-panel, #fbfcfb)); color:var(--ucjc-ink, #1a242c); }
+  .bf .ctrl button { background:color-mix(in srgb, var(--ucjc-panel, #fbfcfb) 15%, var(--ucjc-ink, #1a242c)); color:var(--ucjc-panel, #fbfcfb); }
+  .bf .ctrl button.quitar { background:transparent; color:color-mix(in srgb, var(--ucjc-warn, #8a3a3a) 45%, var(--ucjc-panel, #fbfcfb)); }
+  .bf .ok { color:color-mix(in srgb, var(--ucjc-leaf, #2f6f4e) 45%, var(--ucjc-panel, #fbfcfb)); }
+  .bf .aviso-error { color:color-mix(in srgb, var(--ucjc-warn, #8a3a3a) 45%, var(--ucjc-panel, #fbfcfb)); }
+  .bf .total { color:var(--ucjc-panel, #fbfcfb); font-size:1.1rem; }
+  .bf button { background:var(--ucjc-panel, #fbfcfb); color:var(--ucjc-ink, #1a242c); font-weight:700; }
+  .bf button.sec { background:color-mix(in srgb, var(--ucjc-panel, #fbfcfb) 15%, var(--ucjc-ink, #1a242c)); color:var(--ucjc-panel, #fbfcfb); }
   .campana { display:flex; justify-content:space-between; align-items:center; gap:.5rem; flex-wrap:wrap;
-    background:#f5c400; color:#111; border-radius:8px; padding:.5rem .8rem; margin:0 0 .75rem; }
-  .campana b { font-size:1rem; text-transform:uppercase; }
+    background:var(--ucjc-panel, #fbfcfb); color:var(--ucjc-ink, #1a242c); border-radius:var(--ucjc-radius, 6px); padding:.5rem var(--ucjc-space, 0.75rem); margin:0 0 var(--ucjc-space, 0.75rem); }
+  .campana b { font-family:var(--ucjc-font-display, Georgia, serif); font-size:1rem; text-transform:uppercase; }
   .campana span { font-size:.85rem; }
 
   .aviso-error {
-    color:#c62828;
+    color:var(--ucjc-warn, #8a3a3a);
     font-weight:700;
   }
 `;
@@ -64,6 +109,8 @@ class UcjcCompra extends HTMLElement {
   #usuarioId = null;
   #flash = '';
   #campana = null;
+  #moneda = 'EUR';
+  #dejarDeEscuchar = [];
 
   #onAdd = (e) => {
     const d = e.detail || {};
@@ -107,23 +154,45 @@ class UcjcCompra extends HTMLElement {
     this.#pintar();
   };
 
+  #onMoneda = (e) => {
+    const { moneda } = e.detail || {};
+    // Solo las monedas del contrato; cualquier otra cosa se ignora y el carrito sigue como estaba
+    if (!Object.hasOwn(TASAS, moneda)) return;
+    this.#moneda = moneda;
+    this.#pintar();
+  };
+
   connectedCallback() {
     // si el shell quita y vuelve a poner el elemento, el shadowRoot ya existe
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
-    window.addEventListener(EVT_ADD, this.#onAdd);
-    window.addEventListener(EVT_SES, this.#onSes);
-    window.addEventListener(EVT_CAMPANA, this.#onCampana);
+    if (!campus()) console.info('[compra] sin ucjcCampus: se usan los valores de reserva y window.dispatchEvent');
+    this.#dejarDeEscuchar.forEach((quitar) => quitar());
+    this.#dejarDeEscuchar = [
+      escuchar(EVT_ADD, this.#onAdd),
+      escuchar(EVT_SES, this.#onSes),
+      escuchar(EVT_CAMPANA, this.#onCampana),
+      escuchar(EVT_MONEDA, this.#onMoneda),
+    ];
     this.#pintar();
   }
 
   disconnectedCallback() {
-    window.removeEventListener(EVT_ADD, this.#onAdd);
-    window.removeEventListener(EVT_SES, this.#onSes);
-    window.removeEventListener(EVT_CAMPANA, this.#onCampana);
+    this.#dejarDeEscuchar.forEach((quitar) => quitar());
+    this.#dejarDeEscuchar = [];
   }
 
   #total() {
     return this.#lineas.reduce((s, l) => s + l.precio * l.cantidad, 0);
+  }
+
+  // Importes que se ven en el carrito, en la moneda del catálogo: precio unitario convertido y redondeado,
+  // y subtotal y total a partir de ese precio, para que todo cuadre con lo que se muestra
+  #enMoneda(euros) {
+    return convertir(euros, this.#moneda);
+  }
+
+  #totalEnMoneda() {
+    return redondear(this.#lineas.reduce((s, l) => s + this.#enMoneda(l.precio) * l.cantidad, 0));
   }
 
   #confirmar() {
@@ -141,10 +210,25 @@ class UcjcCompra extends HTMLElement {
       lineas,
     };
 
-    window.dispatchEvent(new CustomEvent(EVT_PED, { detail }));
+    // @2 en la moneda actual del carrito (la última que llegó por moneda-cambiada@1):
+    // cada precio convertido y redondeado, y el total como suma de esas líneas para que cuadre
+    const moneda = this.#moneda;
+    const lineas2 = lineas.map((l) => ({ ...l, precio: this.#enMoneda(l.precio) }));
+    emitir(EVT_PED2, {
+      pedidoId,
+      usuarioId: detail.usuarioId,
+      creadoEn: detail.creadoEn,
+      total: redondear(lineas2.reduce((s, l) => s + l.precio * l.cantidad, 0)),
+      lineas: lineas2,
+      moneda,
+      ...(this.#campana?.codigo ? { campaña: String(this.#campana.codigo) } : {}),
+    });
 
+    emitir(EVT_PED, detail);
+
+    const totalVisto = formatear(this.#totalEnMoneda(), this.#moneda);
     this.#lineas = [];
-    this.#flash = `Pedido ${pedidoId} confirmado (${detail.total.toFixed(2)} €)`;
+    this.#flash = `Pedido ${pedidoId} confirmado (${totalVisto})`;
     this.#pintar();
   }
 
@@ -156,15 +240,17 @@ class UcjcCompra extends HTMLElement {
     const items = this.#lineas.length
       ? this.#lineas
           .map((l, i) => {
+            const m = this.#moneda;
+            const precio = this.#enMoneda(l.precio);
             const unit = l.descuento
-              ? `<span class="tachado">${l.precioOriginal.toFixed(2)} €</span>${l.cantidad} × <span class="desc">${l.precio.toFixed(2)} €</span><span class="dto">-${l.descuento}%</span>`
-              : `${l.cantidad} × ${l.precio.toFixed(2)} €`;
+              ? `<span class="tachado">${formatear(this.#enMoneda(l.precioOriginal), m)}</span>${l.cantidad} × <span class="desc">${formatear(precio, m)}</span><span class="dto">-${l.descuento}%</span>`
+              : `${l.cantidad} × ${formatear(precio, m)}`;
             // con una sola unidad el − se desactiva (para quitarla está la X)
             const masMenos = `<button type="button" data-a="menos" data-i="${i}" title="Quitar una" ${l.cantidad > 1 ? '' : 'disabled'}>−</button><span class="cant">${l.cantidad}</span><button type="button" data-a="mas" data-i="${i}" title="Añadir una">+</button>`;
-            return `<li class="linea"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${(l.precio * l.cantidad).toFixed(2)} €</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="Eliminar del carrito">X</button></span></li>`;
+            return `<li class="linea"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${formatear(redondear(precio * l.cantidad), m)}</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="Eliminar del carrito">X</button></span></li>`;
           })
           .join('')
-      : '<li><i>No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento o usa el botón «+ producto demo».</i></li>';
+      : '<li><i>No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento.</i></li>';
 
     this.shadowRoot.innerHTML = `
       <style>${css}</style>
@@ -173,9 +259,8 @@ class UcjcCompra extends HTMLElement {
         ${this.#campana ? `<p class="campana"><b>${escapar(this.#campana.etiqueta)}</b><span>Los precios del carrito ya llevan la rebaja</span></p>` : ''}
         <p class="meta">${ses}</p>
         <ul class="lineas">${items}</ul>
-        <p class="total"><b>Total: ${this.#total().toFixed(2)} €</b></p>
+        <p class="total"><b>Total: ${formatear(this.#totalEnMoneda(), this.#moneda)}</b></p>
         <div class="row">
-          <button type="button" data-a="demo" class="sec">+ producto demo</button>
           <button type="button" data-a="ok" ${this.#usuarioId && this.#lineas.length ? '' : 'disabled'}>
             Confirmar pedido
           </button>
@@ -183,17 +268,6 @@ class UcjcCompra extends HTMLElement {
         </div>
         <p class="ok">${escapar(this.#flash)}</p>
       </div>`;
-
-    this.shadowRoot.querySelector('[data-a="demo"]').onclick = () => {
-      this.#onAdd({
-        detail: {
-          productoId: 'prod-demo',
-          nombre: 'Camiseta UCJC (demo)',
-          precio: 19.99,
-          cantidad: 1,
-        },
-      });
-    };
 
     this.shadowRoot.querySelector('[data-a="ok"]').onclick = () => this.#confirmar();
 
@@ -219,6 +293,11 @@ class UcjcCompra extends HTMLElement {
   }
 }
 
-customElements.define('ucjc-compra', UcjcCompra);
+if (!customElements.get('ucjc-compra')) customElements.define('ucjc-compra', UcjcCompra);
 
-export default { nombre: 'compra', version: '0.2.0' };
+// Contrato de carga del shell: export por defecto { nombre, version }.
+// La versión la pone el workflow de release a partir del tag (v0.2.2 -> '0.2.2'); en local queda 'dev'.
+export default {
+  nombre: 'compra',
+  version: typeof __VERSION__ !== 'undefined' ? __VERSION__ : 'dev',
+};
