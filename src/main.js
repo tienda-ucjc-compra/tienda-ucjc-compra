@@ -5,6 +5,21 @@ const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
+const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
+
+// Contrato moneda-cambiada@1: Descubrimiento avisa de la moneda del catálogo (EUR, USD o GBP).
+// Los precios siguen llegando en euros por anadir-al-carrito@1, así que el carrito los convierte
+// para enseñarlos en la moneda del catálogo. USD usa el mismo tipo que el catálogo de Descubrimiento
+// (19,99 € -> 21,99 $); GBP no lo usa ningún catálogo todavía y queda con un tipo provisional.
+const TASAS = { EUR: 1, USD: 1.1, GBP: 0.85 };
+const redondear = (n) => Math.round(n * 100) / 100;
+const convertir = (euros, moneda) => redondear(euros * TASAS[moneda]);
+const formatear = (importe, moneda) => {
+  const n = importe.toFixed(2);
+  if (moneda === 'USD') return `$${n}`;
+  if (moneda === 'GBP') return `£${n}`;
+  return `${n} €`;
+};
 
 // Contrato ucjc-presentacion-campus@1 (regla 7): dentro de la tienda el shell deja window.ucjcCampus
 // con version '1'. Si no está (por ejemplo en la demo del repo), la pieza funciona igual con window.
@@ -89,6 +104,7 @@ class UcjcCompra extends HTMLElement {
   #usuarioId = null;
   #flash = '';
   #campana = null;
+  #moneda = 'EUR';
   #dejarDeEscuchar = [];
 
   #onAdd = (e) => {
@@ -133,6 +149,14 @@ class UcjcCompra extends HTMLElement {
     this.#pintar();
   };
 
+  #onMoneda = (e) => {
+    const { moneda } = e.detail || {};
+    // Solo las monedas del contrato; cualquier otra cosa se ignora y el carrito sigue como estaba
+    if (!Object.hasOwn(TASAS, moneda)) return;
+    this.#moneda = moneda;
+    this.#pintar();
+  };
+
   connectedCallback() {
     // si el shell quita y vuelve a poner el elemento, el shadowRoot ya existe
     if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
@@ -142,6 +166,7 @@ class UcjcCompra extends HTMLElement {
       escuchar(EVT_ADD, this.#onAdd),
       escuchar(EVT_SES, this.#onSes),
       escuchar(EVT_CAMPANA, this.#onCampana),
+      escuchar(EVT_MONEDA, this.#onMoneda),
     ];
     this.#pintar();
   }
@@ -153,6 +178,16 @@ class UcjcCompra extends HTMLElement {
 
   #total() {
     return this.#lineas.reduce((s, l) => s + l.precio * l.cantidad, 0);
+  }
+
+  // Importes que se ven en el carrito, en la moneda del catálogo: precio unitario convertido y redondeado,
+  // y subtotal y total a partir de ese precio, para que todo cuadre con lo que se muestra
+  #enMoneda(euros) {
+    return convertir(euros, this.#moneda);
+  }
+
+  #totalEnMoneda() {
+    return redondear(this.#lineas.reduce((s, l) => s + this.#enMoneda(l.precio) * l.cantidad, 0));
   }
 
   #confirmar() {
@@ -172,8 +207,9 @@ class UcjcCompra extends HTMLElement {
 
     emitir(EVT_PED, detail);
 
+    const totalVisto = formatear(this.#totalEnMoneda(), this.#moneda);
     this.#lineas = [];
-    this.#flash = `Pedido ${pedidoId} confirmado (${detail.total.toFixed(2)} €)`;
+    this.#flash = `Pedido ${pedidoId} confirmado (${totalVisto})`;
     this.#pintar();
   }
 
@@ -185,12 +221,14 @@ class UcjcCompra extends HTMLElement {
     const items = this.#lineas.length
       ? this.#lineas
           .map((l, i) => {
+            const m = this.#moneda;
+            const precio = this.#enMoneda(l.precio);
             const unit = l.descuento
-              ? `<span class="tachado">${l.precioOriginal.toFixed(2)} €</span>${l.cantidad} × <span class="desc">${l.precio.toFixed(2)} €</span><span class="dto">-${l.descuento}%</span>`
-              : `${l.cantidad} × ${l.precio.toFixed(2)} €`;
+              ? `<span class="tachado">${formatear(this.#enMoneda(l.precioOriginal), m)}</span>${l.cantidad} × <span class="desc">${formatear(precio, m)}</span><span class="dto">-${l.descuento}%</span>`
+              : `${l.cantidad} × ${formatear(precio, m)}`;
             // con una sola unidad el − se desactiva (para quitarla está la X)
             const masMenos = `<button type="button" data-a="menos" data-i="${i}" title="Quitar una" ${l.cantidad > 1 ? '' : 'disabled'}>−</button><span class="cant">${l.cantidad}</span><button type="button" data-a="mas" data-i="${i}" title="Añadir una">+</button>`;
-            return `<li class="linea"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${(l.precio * l.cantidad).toFixed(2)} €</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="Eliminar del carrito">X</button></span></li>`;
+            return `<li class="linea"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${formatear(redondear(precio * l.cantidad), m)}</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="Eliminar del carrito">X</button></span></li>`;
           })
           .join('')
       : '<li><i>No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento.</i></li>';
@@ -202,7 +240,7 @@ class UcjcCompra extends HTMLElement {
         ${this.#campana ? `<p class="campana"><b>${escapar(this.#campana.etiqueta)}</b><span>Los precios del carrito ya llevan la rebaja</span></p>` : ''}
         <p class="meta">${ses}</p>
         <ul class="lineas">${items}</ul>
-        <p class="total"><b>Total: ${this.#total().toFixed(2)} €</b></p>
+        <p class="total"><b>Total: ${formatear(this.#totalEnMoneda(), this.#moneda)}</b></p>
         <div class="row">
           <button type="button" data-a="ok" ${this.#usuarioId && this.#lineas.length ? '' : 'disabled'}>
             Confirmar pedido

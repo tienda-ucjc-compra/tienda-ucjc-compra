@@ -174,6 +174,88 @@ describe('ucjc-compra', () => {
     expect(el.shadowRoot.textContent).not.toContain('producto demo');
   });
 
+  describe('moneda-cambiada@1 (escucha)', () => {
+    const moneda = (m) =>
+      window.dispatchEvent(new CustomEvent('ucjc:descubrimiento:moneda-cambiada@1', {
+        detail: { moneda: m, momento: '2026-11-30T10:00:00Z' },
+      }));
+    const montar = () => {
+      const el = document.createElement('ucjc-compra');
+      document.body.appendChild(el);
+      return el;
+    };
+    const texto = (el, sel) => el.shadowRoot.querySelector(sel).textContent;
+
+    it('sin aviso de moneda el carrito está en euros', () => {
+      const el = montar();
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 19.99, cantidad: 1 });
+      expect(texto(el, '.unit')).toBe('1 × 19.99 €');
+      expect(texto(el, '.total b')).toBe('Total: 19.99 €');
+    });
+
+    it('en USD convierte precios, subtotales y total al tipo del catálogo (1 € = 1,10 $)', () => {
+      const el = montar();
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 });
+      moneda('USD');
+      expect(texto(el, '.unit')).toBe('2 × $21.99');
+      expect(texto(el, '.sub')).toBe('$43.98');
+      expect(texto(el, '.total b')).toBe('Total: $43.98');
+    });
+
+    it('en GBP usa libras y al volver a EUR recupera los euros', () => {
+      const el = montar();
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 20, cantidad: 1 });
+      moneda('GBP');
+      expect(texto(el, '.total b')).toBe('Total: £17.00');
+      moneda('EUR');
+      expect(texto(el, '.total b')).toBe('Total: 20.00 €');
+    });
+
+    it('en Black Friday convierte también el precio original tachado', () => {
+      const el = montar();
+      window.dispatchEvent(new CustomEvent('ucjc:descubrimiento:campana-cambiada@1', {
+        detail: { activa: true, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: '2026-11-27T09:00:00Z' },
+      }));
+      anadir({ productoId: 'prod-107', nombre: 'Taza', precio: 5.97, cantidad: 1 });
+      moneda('USD');
+      expect(texto(el, '.tachado')).toBe('$10.95');
+      expect(texto(el, '.desc')).toBe('$6.57');
+    });
+
+    it('ignora monedas que el contrato no recoge o un detail sin moneda', () => {
+      const el = montar();
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
+      moneda('JPY');
+      window.dispatchEvent(new CustomEvent('ucjc:descubrimiento:moneda-cambiada@1', { detail: {} }));
+      expect(texto(el, '.total b')).toBe('Total: 10.00 €');
+    });
+
+    it('pedido-confirmado@1 sigue en euros aunque el carrito se vea en dólares', () => {
+      const el = montar();
+      const spy = vi.fn();
+      window.addEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
+        detail: { autenticado: true, usuario: { id: 'u-1', email: 'a@ucjc.edu' } },
+      }));
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 });
+      moneda('USD');
+      el.shadowRoot.querySelector('[data-a="ok"]').click();
+      window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      const d = spy.mock.calls[0][0].detail;
+      expect(d.total).toBe(39.98);
+      expect(d.lineas[0].precio).toBe(19.99);
+      expect(d).not.toHaveProperty('moneda');
+    });
+
+    it('deja de escuchar al quitar la pieza', () => {
+      const el = montar();
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
+      el.remove();
+      moneda('USD');
+      expect(texto(el, '.total b')).toBe('Total: 10.00 €');
+    });
+  });
+
   describe('presentacion-campus@1 (reglas 6 y 7)', () => {
     // Imita window.ucjcCampus del shell (comun/campus.js) y apunta lo que se emite, escucha y quita
     const campusFalso = () => {
@@ -199,6 +281,7 @@ describe('ucjc-compra', () => {
       'ucjc:descubrimiento:anadir-al-carrito@1',
       'ucjc:identidad:sesion-cambiada@1',
       'ucjc:descubrimiento:campana-cambiada@1',
+      'ucjc:descubrimiento:moneda-cambiada@1',
     ];
     const confirmarPedido = (el) => {
       window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
@@ -240,7 +323,7 @@ describe('ucjc-compra', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     });
 
-    it('al quitar la pieza deja de escuchar los tres eventos', () => {
+    it('al quitar la pieza deja de escuchar todos los eventos', () => {
       const llamadas = campusFalso();
       const el = document.createElement('ucjc-compra');
       document.body.appendChild(el);
@@ -257,8 +340,8 @@ describe('ucjc-compra', () => {
       anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
       expect(el.shadowRoot.querySelectorAll('li.linea')).toHaveLength(1);
       expect(el.shadowRoot.querySelector('.cant').textContent).toBe('1');
-      expect(llamadas.escuchar).toHaveLength(6);
-      expect(llamadas.quitados).toHaveLength(3);
+      expect(llamadas.escuchar).toHaveLength(ESCUCHADOS.length * 2);
+      expect(llamadas.quitados).toHaveLength(ESCUCHADOS.length);
     });
   });
 });
