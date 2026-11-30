@@ -193,7 +193,7 @@ class UcjcCompra extends HTMLElement {
             return `<li class="linea"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${(l.precio * l.cantidad).toFixed(2)} €</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="Eliminar del carrito">X</button></span></li>`;
           })
           .join('')
-      : '<li><i>No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento o usa el botón «+ producto demo».</i></li>';
+      : '<li><i>No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento.</i></li>';
 
     this.shadowRoot.innerHTML = `
       <style>${css}</style>
@@ -204,7 +204,6 @@ class UcjcCompra extends HTMLElement {
         <ul class="lineas">${items}</ul>
         <p class="total"><b>Total: ${this.#total().toFixed(2)} €</b></p>
         <div class="row">
-          <button type="button" data-a="demo" class="sec">+ producto demo</button>
           <button type="button" data-a="ok" ${this.#usuarioId && this.#lineas.length ? '' : 'disabled'}>
             Confirmar pedido
           </button>
@@ -212,17 +211,6 @@ class UcjcCompra extends HTMLElement {
         </div>
         <p class="ok">${escapar(this.#flash)}</p>
       </div>`;
-
-    this.shadowRoot.querySelector('[data-a="demo"]').onclick = () => {
-      this.#onAdd({
-        detail: {
-          productoId: 'prod-demo',
-          nombre: 'Camiseta UCJC (demo)',
-          precio: 19.99,
-          cantidad: 1,
-        },
-      });
-    };
 
     this.shadowRoot.querySelector('[data-a="ok"]').onclick = () => this.#confirmar();
 

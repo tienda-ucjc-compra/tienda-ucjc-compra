@@ -167,6 +167,13 @@ describe('ucjc-compra', () => {
     expect(el.shadowRoot.querySelector('h2').textContent).toBe('Compra');
   });
 
+  it('pedido-confirmado@1: no hay botón de producto demo (todas las líneas vienen de Descubrimiento)', () => {
+    const el = document.createElement('ucjc-compra');
+    document.body.appendChild(el);
+    expect(el.shadowRoot.querySelector('[data-a="demo"]')).toBeNull();
+    expect(el.shadowRoot.textContent).not.toContain('producto demo');
+  });
+
   describe('presentacion-campus@1 (reglas 6 y 7)', () => {
     // Imita window.ucjcCampus del shell (comun/campus.js) y apunta lo que se emite, escucha y quita
     const campusFalso = () => {
