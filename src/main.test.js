@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mod from './main.js';
 
 describe('ucjc-compra', () => {
@@ -164,5 +164,93 @@ describe('ucjc-compra', () => {
     el.remove();
     expect(() => document.body.appendChild(el)).not.toThrow();
     expect(el.shadowRoot.querySelector('h2').textContent).toBe('Compra');
+  });
+
+  describe('presentacion-campus@1 (reglas 6 y 7)', () => {
+    // Imita window.ucjcCampus del shell (comun/campus.js) y apunta lo que se emite, escucha y quita
+    const campusFalso = () => {
+      const llamadas = { emitir: [], escuchar: [], quitados: [] };
+      window.ucjcCampus = {
+        version: '1',
+        emitir: (nombre, detail) => {
+          llamadas.emitir.push(nombre);
+          window.dispatchEvent(new CustomEvent(nombre, { detail }));
+        },
+        escuchar: (nombre, fn) => {
+          llamadas.escuchar.push(nombre);
+          window.addEventListener(nombre, fn);
+          return () => {
+            llamadas.quitados.push(nombre);
+            window.removeEventListener(nombre, fn);
+          };
+        },
+      };
+      return llamadas;
+    };
+    const ESCUCHADOS = [
+      'ucjc:descubrimiento:anadir-al-carrito@1',
+      'ucjc:identidad:sesion-cambiada@1',
+      'ucjc:descubrimiento:campana-cambiada@1',
+    ];
+    const confirmarPedido = (el) => {
+      window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
+        detail: { autenticado: true, usuario: { id: 'u-1', email: 'a@ucjc.edu' } },
+      }));
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
+      el.shadowRoot.querySelector('[data-a="ok"]').click();
+    };
+
+    afterEach(() => {
+      delete window.ucjcCampus;
+      document.body.innerHTML = '';
+    });
+
+    it('dentro de la tienda escucha y emite con ucjcCampus', () => {
+      const llamadas = campusFalso();
+      const el = document.createElement('ucjc-compra');
+      document.body.appendChild(el);
+      expect(llamadas.escuchar).toEqual(ESCUCHADOS);
+      const spy = vi.fn();
+      window.addEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      confirmarPedido(el);
+      window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      expect(llamadas.emitir).toEqual(['ucjc:compra:pedido-confirmado@1']);
+      expect(Object.keys(spy.mock.calls[0][0].detail).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
+    });
+
+    it('con una versión de ucjcCampus distinta de 1 usa window', () => {
+      const llamadas = campusFalso();
+      window.ucjcCampus.version = '2';
+      const el = document.createElement('ucjc-compra');
+      document.body.appendChild(el);
+      const spy = vi.fn();
+      window.addEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      confirmarPedido(el);
+      window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
+      expect(llamadas.escuchar).toEqual([]);
+      expect(llamadas.emitir).toEqual([]);
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('al quitar la pieza deja de escuchar los tres eventos', () => {
+      const llamadas = campusFalso();
+      const el = document.createElement('ucjc-compra');
+      document.body.appendChild(el);
+      el.remove();
+      expect(llamadas.quitados).toEqual(ESCUCHADOS);
+    });
+
+    it('si se vuelve a poner no duplica las escuchas', () => {
+      const llamadas = campusFalso();
+      const el = document.createElement('ucjc-compra');
+      document.body.appendChild(el);
+      el.remove();
+      document.body.appendChild(el);
+      anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
+      expect(el.shadowRoot.querySelectorAll('li.linea')).toHaveLength(1);
+      expect(el.shadowRoot.querySelector('.cant').textContent).toBe('1');
+      expect(llamadas.escuchar).toHaveLength(6);
+      expect(llamadas.quitados).toHaveLength(3);
+    });
   });
 });
