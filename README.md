@@ -18,7 +18,16 @@
 
 ### Versión
 
-`v0.3.0`: contratos `v0.2.16` (incluidos los cinco firmados el 09/12).
+`v0.3.1`: contratos `v0.2.16` (incluidos los cinco firmados el 09/12).
+
+Cambios sobre `v0.3.0`, encontrados probando en el shell:
+
+- Black Friday enseña el precio original y el porcentaje también con el catálogo por defecto (Descubrimiento A).
+- Las libras coinciden con ese catálogo.
+- Al cerrar sesión o cambiar de usuario se vacían el carrito y los avisos.
+- Avisos más claros: carrito vacío sin tono de error y «ya está en Mis pedidos» solo hasta el siguiente carrito.
+- El foco de teclado se conserva, los avisos se anuncian al lector de pantalla y los botones de cada línea tienen nombre.
+- El cartel de campaña solo dice que hay rebaja si alguna línea la lleva.
 
 ### Eventos que consumimos
 
@@ -46,6 +55,8 @@ Compra genera el `pedidoId` al confirmar el pedido.
 ### Lo que falta
 
 Probar los cinco eventos nuevos con las otras piezas en el shell: al escribir esto ninguna publica todavía las suyas.
+
+Los eventos no traen el precio original ni el cambio de la libra, así que Compra copia los de los catálogos (`src/rebajas.js`). Descubrimiento C usa otro cambio de libra y puede diferir en unos céntimos.
 
 ## Cómo se publica (contrato de carga del shell)
 

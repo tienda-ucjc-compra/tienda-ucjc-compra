@@ -1,5 +1,5 @@
 
-import { REBAJAS, precioRebajado } from './rebajas.js';
+import { REBAJAS, PRECIOS_GBP, precioRebajado, rebajaDe } from './rebajas.js';
 
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
@@ -26,7 +26,7 @@ const TEXTOS = {
     rebaja: 'Los precios del carrito ya llevan la rebaja',
     sesion: 'Sesión:',
     sinSesion: 'Inicio de sesión necesario para realizar el pedido',
-    vacio: 'No puedes confirmar el pedido porque el carrito está vacío. Añade al menos un producto desde Descubrimiento.',
+    vacio: 'Tu carrito está vacío. Añade productos desde Descubrimiento.',
     total: 'Total:',
     tramitar: 'Tramitar pedido',
     confirmar: 'Confirmar pedido',
@@ -50,7 +50,7 @@ const TEXTOS = {
     rebaja: 'Cart prices already include the discount',
     sesion: 'Signed in as:',
     sinSesion: 'Sign in to place your order',
-    vacio: 'You cannot place an order because your cart is empty. Add at least one product from the catalogue.',
+    vacio: 'Your cart is empty. Add products from the catalogue.',
     total: 'Total:',
     tramitar: 'Checkout',
     confirmar: 'Place order',
@@ -74,7 +74,7 @@ const TEXTOS = {
     rebaja: 'Krepšelio kainos jau su nuolaida',
     sesion: 'Prisijungęs:',
     sinSesion: 'Norėdami užsakyti, prisijunkite',
-    vacio: 'Negalite pateikti užsakymo, nes krepšelis tuščias. Įdėkite bent vieną prekę iš katalogo.',
+    vacio: 'Krepšelis tuščias. Įdėkite prekių iš katalogo.',
     total: 'Iš viso:',
     tramitar: 'Pirkti',
     confirmar: 'Patvirtinti užsakymą',
@@ -101,7 +101,18 @@ const TEXTOS = {
 // (19,99 € -> 21,99 $); GBP no lo usa ningún catálogo todavía y queda con un tipo provisional.
 const TASAS = { EUR: 1, USD: 1.1, GBP: 0.85 };
 const redondear = (n) => Math.round(n * 100) / 100;
-const convertir = (euros, moneda) => redondear(euros * TASAS[moneda]);
+// En libras se usa el precio del catálogo por defecto cuando se conoce (normal o rebajado);
+// para el resto, el tipo de cambio.
+const convertir = (euros, moneda, productoId) => {
+  const libras = moneda === 'GBP' ? PRECIOS_GBP[productoId] : undefined;
+  if (libras !== undefined) {
+    const original = REBAJAS[productoId].precioOriginal;
+    if (euros === original) return libras;
+    const rebaja = rebajaDe(productoId, euros);
+    if (rebaja) return precioRebajado(libras, rebaja.descuento);
+  }
+  return redondear(euros * TASAS[moneda]);
+};
 const formatear = (importe, moneda) => {
   const n = importe.toFixed(2);
   if (moneda === 'USD') return `$${n}`;
@@ -167,6 +178,8 @@ const css = `
   button.sec { background:var(--ucjc-mist, #e6ece8); color:var(--ucjc-ink, #1a242c); }
   button.sec:hover:not(:disabled) { background:var(--ucjc-edge, #d9e1dd); }
   button:disabled { opacity:.45; cursor:not-allowed; }
+  .anuncio { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  h2:focus:not(:focus-visible) { outline:none; }
   .ok { color:var(--ucjc-leaf, #2f6f4e); font-size:.85rem; min-height:1.2em; }
 
   /* modo Black Friday: se activa al recibir campana-cambiada@1 con activa=true.
@@ -211,6 +224,8 @@ const css = `
 
 class UcjcCompra extends HTMLElement {
   #lineas = [];
+  // identifica cada línea entre repintados, para devolverle el foco
+  #ultimaClave = 0;
   #usuarioId = null;
   // el aviso se guarda como función para poder volver a traducirlo
   #flash = null;
@@ -232,8 +247,7 @@ class UcjcCompra extends HTMLElement {
     const cantidad = Math.max(1, Number(d.cantidad) || 1);
     // en Black Friday el precio llega ya rebajado: si coincide con la rebaja
     // del catálogo guardamos el original y el % para enseñarlos
-    const rebaja = this.#campana ? REBAJAS[productoId] : null;
-    const enOferta = rebaja && precioRebajado(rebaja.precioOriginal, rebaja.descuento) === precio;
+    const rebaja = this.#campana ? rebajaDe(productoId, precio) : null;
 
     // mismo producto y mismo precio -> se suma la cantidad en la misma línea
     const existente = this.#lineas.find(
@@ -247,9 +261,11 @@ class UcjcCompra extends HTMLElement {
         nombre,
         precio,
         cantidad,
-        ...(enOferta ? rebaja : {}),
+        clave: ++this.#ultimaClave,
+        ...rebaja,
       });
     }
+    this.#pedidoEnviado = null;
     const visto = d.nombre || d.productoId;
     this.#flash = (t) => t.anadido(visto);
     this.#carritoCambiado();
@@ -258,8 +274,17 @@ class UcjcCompra extends HTMLElement {
   #onSes = (e) => {
     const d = e.detail || {};
     const usuarioId = d.autenticado ? d.usuario?.id ?? null : null;
-    if (usuarioId !== this.#usuarioId) this.#pedidoEnviado = null;
+    const anterior = this.#usuarioId;
     this.#usuarioId = usuarioId;
+    // Al salir o cambiar de usuario no queda nada del anterior: ni carrito ni avisos.
+    // Lo añadido sin sesión sí se conserva al iniciarla.
+    if (anterior && anterior !== usuarioId) {
+      this.#lineas = [];
+      this.#flash = null;
+      this.#pedidoEnviado = null;
+      this.#carritoCambiado();
+      return;
+    }
     this.#pintar();
   };
 
@@ -308,7 +333,11 @@ class UcjcCompra extends HTMLElement {
 
   connectedCallback() {
     // si el shell quita y vuelve a poner el elemento, el shadowRoot ya existe
-    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: 'open' });
+      // la región de avisos no se vuelve a crear: así el lector de pantalla anuncia sus cambios
+      this.shadowRoot.innerHTML = `<style>${css}</style><div class="contenido"></div><p class="anuncio" role="status"></p>`;
+    }
     if (!campus()) console.info('[compra] sin ucjcCampus: se usan los valores de reserva y window.dispatchEvent');
     this.#dejarDeEscuchar.forEach((quitar) => quitar());
     this.#dejarDeEscuchar = [
@@ -335,12 +364,12 @@ class UcjcCompra extends HTMLElement {
 
   // Importes que se ven en el carrito, en la moneda del catálogo: precio unitario convertido y redondeado,
   // y subtotal y total a partir de ese precio, para que todo cuadre con lo que se muestra
-  #enMoneda(euros) {
-    return convertir(euros, this.#moneda);
+  #enMoneda(euros, productoId) {
+    return convertir(euros, this.#moneda, productoId);
   }
 
   #totalEnMoneda() {
-    return redondear(this.#lineas.reduce((s, l) => s + this.#enMoneda(l.precio) * l.cantidad, 0));
+    return redondear(this.#lineas.reduce((s, l) => s + this.#enMoneda(l.precio, l.productoId) * l.cantidad, 0));
   }
 
   #unidades() {
@@ -354,7 +383,7 @@ class UcjcCompra extends HTMLElement {
       lineas: this.#lineas.map(({ productoId, nombre, precio, cantidad }) => ({
         productoId,
         nombre,
-        precio: this.#enMoneda(precio),
+        precio: this.#enMoneda(precio, productoId),
         cantidad,
       })),
       totalLineas: this.#unidades(),
@@ -396,7 +425,7 @@ class UcjcCompra extends HTMLElement {
     const moneda = this.#moneda;
     // se apunta antes de emitir: Datos puede contestar con lista-pedidos-cambiada@1 en el acto
     this.#pedidoEnviado = pedidoId;
-    const lineas2 = lineas.map((l) => ({ ...l, precio: this.#enMoneda(l.precio) }));
+    const lineas2 = lineas.map((l) => ({ ...l, precio: this.#enMoneda(l.precio, l.productoId) }));
     emitir(EVT_PED2, {
       pedidoId,
       usuarioId: detail.usuarioId,
@@ -415,6 +444,48 @@ class UcjcCompra extends HTMLElement {
     this.#carritoCambiado();
   }
 
+  // Cada repintado sustituye los botones: se apunta cuál tenía el foco para devolvérselo
+  #focoActual() {
+    const e = this.shadowRoot.activeElement;
+    if (!e) return null;
+    const lineas = [...this.shadowRoot.querySelectorAll('li.linea')];
+    return { accion: e.dataset.a, clave: e.dataset.k, posicion: lineas.indexOf(e.closest('li.linea')) };
+  }
+
+  #devolverFoco(foco) {
+    if (!foco) return;
+    const $ = (sel) => this.shadowRoot.querySelector(`${sel}:not([disabled])`);
+    const { accion, clave, posicion } = foco;
+    let destino = null;
+    if (clave) {
+      const deLaLinea = (a) => $(`[data-a="${a}"][data-k="${clave}"]`);
+      destino = deLaLinea(accion) ?? deLaLinea('mas');
+      // la línea ya no está: la misma acción en la que ocupa su sitio
+      if (!destino) {
+        const lineas = this.shadowRoot.querySelectorAll('li.linea');
+        const vecina = lineas[Math.min(posicion, lineas.length - 1)];
+        destino = vecina?.querySelector(`[data-a="${accion}"]:not([disabled])`);
+      }
+    } else if (accion === 'pagar') {
+      destino = $('[data-a="ok"]') ?? $('[data-a="volver"]');
+    } else if (accion === 'volver') {
+      destino = $('[data-a="pagar"]');
+    } else if (accion) {
+      destino = $(`[data-a="${accion}"]`);
+    }
+    (destino ?? this.shadowRoot.querySelector('h2')).focus();
+  }
+
+  // lo mismo que se ve en los avisos, para quien usa lector de pantalla
+  #anunciar() {
+    const region = this.shadowRoot.querySelector('.anuncio');
+    const texto = [...this.shadowRoot.querySelectorAll('.contenido .ok, .contenido .pedidos')]
+      .map((e) => e.textContent)
+      .filter(Boolean)
+      .join('. ');
+    if (region.textContent !== texto) region.textContent = texto;
+  }
+
   #pintar() {
     const t = TEXTOS[this.#idioma];
     const m = this.#moneda;
@@ -427,14 +498,16 @@ class UcjcCompra extends HTMLElement {
     const items = this.#lineas.length
       ? this.#lineas
           .map((l, i) => {
-            const precio = this.#enMoneda(l.precio);
+            const precio = this.#enMoneda(l.precio, l.productoId);
             const unit = l.descuento
-              ? `<span class="tachado">${formatear(this.#enMoneda(l.precioOriginal), m)}</span>${l.cantidad} × <span class="desc">${formatear(precio, m)}</span><span class="dto">-${l.descuento}%</span>`
+              ? `<span class="tachado">${formatear(this.#enMoneda(l.precioOriginal, l.productoId), m)}</span>${l.cantidad} × <span class="desc">${formatear(precio, m)}</span><span class="dto">-${l.descuento}%</span>`
               : `${l.cantidad} × ${formatear(precio, m)}`;
             // con una sola unidad el − se desactiva (para quitarla está la X)
-            const masMenos = `<button type="button" data-a="menos" data-i="${i}" title="${t.quitarUna}" ${l.cantidad > 1 ? '' : 'disabled'}>−</button><span class="cant">${l.cantidad}</span><button type="button" data-a="mas" data-i="${i}" title="${t.anadirUna}">+</button>`;
+            const boton = (accion, etiqueta, texto, extra = '') =>
+              `<button type="button" data-a="${accion}" data-i="${i}" data-k="${l.clave}" title="${etiqueta}" aria-label="${etiqueta}: ${escapar(l.nombre)}" ${extra}>${texto}</button>`;
+            const masMenos = `${boton('menos', t.quitarUna, '−', l.cantidad > 1 ? '' : 'disabled')}<span class="cant">${l.cantidad}</span>${boton('mas', t.anadirUna, '+')}`;
             const viendo = l.productoId === this.#seleccion?.productoId ? ' viendo' : '';
-            return `<li class="linea${viendo}"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${formatear(redondear(precio * l.cantidad), m)}</span><span class="ctrl">${masMenos}<button type="button" class="quitar" data-a="quitar" data-i="${i}" title="${t.eliminar}">X</button></span></li>`;
+            return `<li class="linea${viendo}"><span class="nombre">${escapar(l.nombre)}</span><span class="unit">${unit}</span><span class="sub">${formatear(redondear(precio * l.cantidad), m)}</span><span class="ctrl">${masMenos}${boton('quitar', t.eliminar, 'X', 'class="quitar"')}</span></li>`;
           })
           .join('')
       : `<li><i>${t.vacio}</i></li>`;
@@ -444,7 +517,7 @@ class UcjcCompra extends HTMLElement {
     if (this.#seleccion) {
       const { productoId, nombre, precio } = this.#seleccion;
       const enCarrito = this.#lineas.filter((l) => l.productoId === productoId).reduce((s, l) => s + l.cantidad, 0);
-      seleccion = `<p class="seleccion">${t.viendo} <b>${escapar(nombre)}</b> · ${formatear(this.#enMoneda(precio), m)}${enCarrito ? ` · ${t.yaTienes(enCarrito)}` : ''}</p>`;
+      seleccion = `<p class="seleccion">${t.viendo} <b>${escapar(nombre)}</b> · ${formatear(this.#enMoneda(precio, productoId), m)}${enCarrito ? ` · ${t.yaTienes(enCarrito)}` : ''}</p>`;
     }
 
     // lista-pedidos-cambiada@1: solo se enseña la lista del usuario que tiene la sesión
@@ -469,11 +542,11 @@ class UcjcCompra extends HTMLElement {
           ${vaciar}
         </div>`;
 
-    this.shadowRoot.innerHTML = `
-      <style>${css}</style>
+    const foco = this.#focoActual();
+    this.shadowRoot.querySelector('.contenido').innerHTML = `
       <div class="box${this.#campana ? ' bf' : ''}${this.#densidad === 'compacta' ? ' compacta' : ''}" lang="${this.#idioma}">
-        <h2>${t.titulo}</h2>
-        ${this.#campana ? `<p class="campana"><b>${escapar(this.#campana.etiqueta)}</b><span>${t.rebaja}</span></p>` : ''}
+        <h2 tabindex="-1">${t.titulo}</h2>
+        ${this.#campana ? `<p class="campana"><b>${escapar(this.#campana.etiqueta)}</b>${this.#lineas.some((l) => l.descuento) ? `<span>${t.rebaja}</span>` : ''}</p>` : ''}
         <p class="meta">${ses}</p>
         ${seleccion}
         <ul class="lineas">${items}</ul>
@@ -482,6 +555,9 @@ class UcjcCompra extends HTMLElement {
         <p class="ok">${escapar(this.#flash ? this.#flash(t) : '')}</p>
         ${pedidos}
       </div>`;
+
+    this.#anunciar();
+    this.#devolverFoco(foco);
 
     const boton = (accion, fn) => {
       const b = this.shadowRoot.querySelector(`[data-a="${accion}"]`);
