@@ -16,20 +16,36 @@
 - Juan Paez
 - Alessa Comparini
 
+### Versión
+
+`v0.3.0`: contratos `v0.2.16` (incluidos los cinco firmados el 09/12).
+
 ### Eventos que consumimos
 
-| **Evento** | **Origen** | **Datos** |
-| ---------- | ---------- | --------- |
-| `ucjc:descubrimiento:anadir-al-carrito@1` | Descubrimiento | `productoId`, `nombre`, `precio`, `cantidad` |
-| `ucjc:identidad:sesion-cambiada@1` | Identidad | `autenticado` (boolean), `usuario` (objeto con `id`) |
+| **Evento** | **Origen** | **Datos** | **Qué se ve en Compra** |
+| ---------- | ---------- | --------- | ----------------------- |
+| `ucjc:descubrimiento:anadir-al-carrito@1` | Descubrimiento | `productoId`, `nombre`, `precio`, `cantidad` | La línea en el carrito |
+| `ucjc:identidad:sesion-cambiada@1` | Identidad | `autenticado`, `usuario` | El usuario; sin sesión no se confirma |
+| `ucjc:descubrimiento:campana-cambiada@1` | Descubrimiento | `activa`, `codigo`, `etiqueta`, `momento` | Modo Black Friday |
+| `ucjc:descubrimiento:moneda-cambiada@1` | Descubrimiento | `moneda`, `momento` | Importes en la moneda del catálogo |
+| `ucjc:identidad:preferencias-cambiadas@1` | Identidad | `idioma`, `densidad`, `momento` | Textos en `es`, `en` o `lt`; vista compacta |
+| `ucjc:descubrimiento:seleccion-cambiada@1` | Descubrimiento | `productoId`, `nombre`, `precio`, `momento` | «Estás viendo…» y línea resaltada |
+| `ucjc:datos:lista-pedidos-cambiada@1` | Datos | `usuarioId`, `totalPedidos`, `ultimoPedidoId`, `momento` | Número de pedidos y confirmación de que el último ya está |
 
 ### Eventos que emitimos
 
 | **Evento** | **Destino** | **Datos** |
 | ---------- | ----------- | --------- |
+| `ucjc:compra:carrito-cambiado@1` | Descubrimiento, Datos, Identidad | `lineas`, `totalLineas`, `momento`. Al cargar y en cada cambio; precios en la moneda actual |
+| `ucjc:compra:checkout-iniciado@1` | Identidad, Descubrimiento, Datos | `totalLineas`, `totalImporte`, `moneda`, `momento`. Al pulsar «Tramitar pedido» |
+| `ucjc:compra:pedido-confirmado@2` | Datos | Como `@1`, más `moneda` y `campaña` (opcional) |
 | `ucjc:compra:pedido-confirmado@1` | Datos | `pedidoId`, `usuarioId`, `creadoEn` (ISO 8601), `total`, `lineas` (lista de `productoId`, `nombre`, `precio`, `cantidad`) |
 
 Compra genera el `pedidoId` al confirmar el pedido.
+
+### Lo que falta
+
+Probar los cinco eventos nuevos con las otras piezas en el shell: al escribir esto ninguna publica todavía las suyas.
 
 ## Cómo se publica (contrato de carga del shell)
 

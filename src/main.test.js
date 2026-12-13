@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mod from './main.js';
 
+// Contrato checkout-iniciado@1: antes de confirmar hay que entrar en el checkout.
+// Con ?. porque sin líneas o sin sesión los botones no están o están desactivados.
+const confirmarEn = (el) => {
+  el.shadowRoot.querySelector('[data-a="pagar"]')?.click();
+  el.shadowRoot.querySelector('[data-a="ok"]')?.click();
+};
+
 describe('ucjc-compra', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
@@ -35,7 +42,7 @@ describe('ucjc-compra', () => {
       })
     );
     await Promise.resolve();
-    el.shadowRoot.querySelector('[data-a="ok"]').click();
+    confirmarEn(el);
 
     expect(spy).toHaveBeenCalledTimes(1);
     const detail = spy.mock.calls[0][0].detail;
@@ -130,7 +137,7 @@ describe('ucjc-compra', () => {
     );
     campana(true);
     anadir({ productoId: 'prod-107', nombre: 'Taza', precio: 5.97, cantidad: 1 });
-    el.shadowRoot.querySelector('[data-a="ok"]').click();
+    confirmarEn(el);
     window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
 
     const detail = spy.mock.calls[0][0].detail;
@@ -239,7 +246,7 @@ describe('ucjc-compra', () => {
       }));
       anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 });
       moneda('USD');
-      el.shadowRoot.querySelector('[data-a="ok"]').click();
+      confirmarEn(el);
       window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
       const d = spy.mock.calls[0][0].detail;
       expect(d.total).toBe(39.98);
@@ -274,7 +281,7 @@ describe('ucjc-compra', () => {
       window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
         detail: { autenticado: true, usuario: { id: 'u-1', email: 'a@ucjc.edu' } },
       }));
-    const confirmar = () => el.shadowRoot.querySelector('[data-a="ok"]').click();
+    const confirmar = () => confirmarEn(el);
     const claves = (o) => Object.keys(o).sort();
 
     beforeEach(() => {
@@ -401,13 +408,16 @@ describe('ucjc-compra', () => {
       'ucjc:identidad:sesion-cambiada@1',
       'ucjc:descubrimiento:campana-cambiada@1',
       'ucjc:descubrimiento:moneda-cambiada@1',
+      'ucjc:identidad:preferencias-cambiadas@1',
+      'ucjc:descubrimiento:seleccion-cambiada@1',
+      'ucjc:datos:lista-pedidos-cambiada@1',
     ];
     const confirmarPedido = (el) => {
       window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
         detail: { autenticado: true, usuario: { id: 'u-1', email: 'a@ucjc.edu' } },
       }));
       anadir({ productoId: 'p1', nombre: 'Camiseta', precio: 10, cantidad: 1 });
-      el.shadowRoot.querySelector('[data-a="ok"]').click();
+      confirmarEn(el);
     };
 
     afterEach(() => {
@@ -424,7 +434,14 @@ describe('ucjc-compra', () => {
       window.addEventListener('ucjc:compra:pedido-confirmado@1', spy);
       confirmarPedido(el);
       window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
-      expect(llamadas.emitir).toEqual(['ucjc:compra:pedido-confirmado@2', 'ucjc:compra:pedido-confirmado@1']);
+      expect(llamadas.emitir).toEqual([
+        'ucjc:compra:carrito-cambiado@1', // al cargar
+        'ucjc:compra:carrito-cambiado@1', // al añadir
+        'ucjc:compra:checkout-iniciado@1',
+        'ucjc:compra:pedido-confirmado@2',
+        'ucjc:compra:pedido-confirmado@1',
+        'ucjc:compra:carrito-cambiado@1', // vacío tras confirmar
+      ]);
       expect(Object.keys(spy.mock.calls[0][0].detail).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
     });
 
