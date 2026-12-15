@@ -6,8 +6,8 @@ const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
 // pedido-confirmado@2: como @1 pero con moneda (obligatoria) y campaña (opcional).
 // Se emite junto al @1, que sigue vigente: hay variantes de Datos que solo escuchan @1.
-// Va primero el @2: una Datos que escucha los dos se queda con el primero que le llega
-// (mismo pedidoId), y así guarda la versión con moneda y campaña.
+// Va el último el @2: Datos B escucha los dos y, con el mismo pedidoId, se queda con el último total
+// que le llega. Si el último fuera el @1, enseñaría los euros con la moneda del @2.
 const EVT_PED2 = 'ucjc:compra:pedido-confirmado@2';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
@@ -110,8 +110,9 @@ const TASAS = { EUR: 1, USD: 1.1, GBP: 0.85 };
 const redondear = (n) => Math.round(n * 100) / 100;
 // En libras se usa el precio del catálogo por defecto cuando se conoce (normal o rebajado);
 // para el resto, el tipo de cambio.
-const convertir = (euros, moneda, productoId) => {
-  const libras = moneda === 'GBP' ? PRECIOS_GBP[productoId] : undefined;
+// `librasPorTasa`: el catálogo que hay en la tienda no usa esa tabla, sino el tipo de cambio.
+const convertir = (euros, moneda, productoId, librasPorTasa = false) => {
+  const libras = moneda === 'GBP' && !librasPorTasa ? PRECIOS_GBP[productoId] : undefined;
   if (libras !== undefined) {
     const original = REBAJAS[productoId].precioOriginal;
     if (euros === original) return libras;
@@ -123,15 +124,15 @@ const convertir = (euros, moneda, productoId) => {
 // Al revés: un precio recibido en la moneda del catálogo (anadir-al-carrito@2) vuelve a euros,
 // que es lo que guarda el carrito. Si el precio es el de un producto conocido (normal o rebajado) se
 // usa el euro exacto; si no, se deshace el tipo de cambio.
-const aEuros = (precio, moneda, productoId) => {
-  if (moneda === 'EUR') return precio;
+const eurosConocidos = (precio, moneda, productoId, librasPorTasa) => {
   const r = REBAJAS[productoId];
-  if (r) {
-    const candidatos = [r.precioOriginal, ...r.descuentos.map((d) => precioRebajado(r.precioOriginal, d))];
-    const exacto = candidatos.find((c) => convertir(c, moneda, productoId) === precio);
-    if (exacto !== undefined) return exacto;
-  }
-  return redondear(precio / TASAS[moneda]);
+  if (!r) return undefined;
+  const candidatos = [r.precioOriginal, ...r.descuentos.map((d) => precioRebajado(r.precioOriginal, d))];
+  return candidatos.find((c) => convertir(c, moneda, productoId, librasPorTasa) === precio);
+};
+const aEuros = (precio, moneda, productoId, librasPorTasa) => {
+  if (moneda === 'EUR') return precio;
+  return eurosConocidos(precio, moneda, productoId, librasPorTasa) ?? redondear(precio / TASAS[moneda]);
 };
 const formatear = (importe, moneda) => {
   const n = importe.toFixed(2);
@@ -257,6 +258,9 @@ class UcjcCompra extends HTMLElement {
   #enCheckout = false;
   #campana = null;
   #moneda = 'EUR';
+  // Descubrimiento A tiene precios propios en libras y C usa el tipo de cambio: se sabe cuál es por el
+  // primer precio en libras que llega en anadir-al-carrito@2
+  #librasPorTasa = false;
   #dejarDeEscuchar = [];
 
   // Quien emite anadir-al-carrito@1 y @2 por el mismo clic (Descubrimiento A, B y C) manda los dos
@@ -299,19 +303,22 @@ class UcjcCompra extends HTMLElement {
     if ((!productoId && d.nombre == null) || !Number.isFinite(importe) || importe < 0) return;
     const cantidad = Math.max(1, Math.floor(Number(d.cantidad)) || 1);
     const { repetido, apunte } = this.#emparejar(version, productoId, cantidad);
-    // @1 trae el precio en euros; @2 en la moneda que dice `moneda`
-    const precio = version === 2 ? aEuros(importe, d.moneda, productoId) : importe;
+    // @1 trae el precio en euros; @2 en la moneda que dice `moneda`, y ese importe se guarda tal cual
+    // para enseñar en el carrito el mismo precio que el catálogo
+    const recibido = version === 2 ? { moneda: d.moneda, precio: redondear(importe) } : null;
+    const antes = this.#preciosVistos();
+    if (recibido?.moneda === 'GBP') this.#reconocerLibras(productoId, recibido.precio);
+    const precio = version === 2 ? aEuros(importe, d.moneda, productoId, this.#librasPorTasa) : importe;
     // en Black Friday el precio llega ya rebajado: si coincide con la rebaja
     // del catálogo guardamos el original y el % para enseñarlos
     const rebaja = this.#campana ? rebajaDe(productoId, precio) : null;
 
     if (repetido) {
-      // segunda mitad de una pareja: no suma otra vez. Si es el @2 y el precio que ya tiene la línea
-      // (el del @1) no se ve igual que el suyo en esa moneda, se queda con el del @2
-      const l = repetido.linea;
-      if (version === 2 && this.#lineas.includes(l) && convertir(l.precio, d.moneda, productoId) !== redondear(importe)) {
-        this.#fijarPrecio(l, precio, rebaja);
-        this.#carritoCambiado();
+      // segunda mitad de una pareja: no suma otra vez. Si es el @2, la línea se queda con su precio, y
+      // solo se vuelve a anunciar el carrito si con eso cambia lo que se ve
+      if (version === 2 && this.#lineas.includes(repetido.linea)) {
+        this.#fijarPrecio(repetido.linea, precio, rebaja, recibido);
+        if (this.#preciosVistos() !== antes) this.#carritoCambiado();
       }
       return;
     }
@@ -321,9 +328,9 @@ class UcjcCompra extends HTMLElement {
     let linea = this.#lineas.find((l) => (l.productoId || l.nombre) === (productoId || nombre));
     if (linea) {
       linea.cantidad += cantidad;
-      this.#fijarPrecio(linea, precio, rebaja);
+      this.#fijarPrecio(linea, precio, rebaja, recibido);
     } else {
-      linea = { productoId, nombre, precio, cantidad, clave: ++this.#ultimaClave, ...rebaja };
+      linea = { productoId, nombre, precio, recibido, cantidad, clave: ++this.#ultimaClave, ...rebaja };
       this.#lineas.push(linea);
     }
     apunte.linea = linea;
@@ -333,8 +340,20 @@ class UcjcCompra extends HTMLElement {
     this.#carritoCambiado();
   }
 
-  #fijarPrecio(linea, precio, rebaja) {
+  // Si el precio en libras no es el de la tabla pero sí el del tipo de cambio (o al revés), todo el
+  // catálogo va así. Un precio que no cuadra con ninguno no dice nada.
+  #reconocerLibras(productoId, precio) {
+    if (eurosConocidos(precio, 'GBP', productoId, false) !== undefined) this.#librasPorTasa = false;
+    else if (eurosConocidos(precio, 'GBP', productoId, true) !== undefined) this.#librasPorTasa = true;
+  }
+
+  #preciosVistos() {
+    return this.#lineas.map((l) => this.#precioDe(l)).join();
+  }
+
+  #fijarPrecio(linea, precio, rebaja, recibido) {
     linea.precio = precio;
+    linea.recibido = recibido;
     delete linea.precioOriginal;
     delete linea.descuento;
     Object.assign(linea, rebaja);
@@ -456,11 +475,25 @@ class UcjcCompra extends HTMLElement {
   // Importes que se ven en el carrito, en la moneda del catálogo: precio unitario convertido y redondeado,
   // y subtotal y total a partir de ese precio, para que todo cuadre con lo que se muestra
   #enMoneda(euros, productoId) {
-    return convertir(euros, this.#moneda, productoId);
+    return convertir(euros, this.#moneda, productoId, this.#librasPorTasa);
+  }
+
+  // Precio unitario de una línea: el que mandó el catálogo si fue en la moneda actual; si no, convertido
+  #precioDe({ precio, recibido, productoId }) {
+    return recibido?.moneda === this.#moneda ? recibido.precio : this.#enMoneda(precio, productoId);
+  }
+
+  #lineasEnMoneda() {
+    return this.#lineas.map((l) => ({
+      productoId: l.productoId,
+      nombre: l.nombre,
+      precio: this.#precioDe(l),
+      cantidad: l.cantidad,
+    }));
   }
 
   #totalEnMoneda() {
-    return redondear(this.#lineas.reduce((s, l) => s + this.#enMoneda(l.precio, l.productoId) * l.cantidad, 0));
+    return redondear(this.#lineas.reduce((s, l) => s + this.#precioDe(l) * l.cantidad, 0));
   }
 
   #unidades() {
@@ -470,12 +503,7 @@ class UcjcCompra extends HTMLElement {
   // Todo cambio del carrito repinta y lo anuncia (carrito-cambiado@2 y @1), con los precios en la moneda actual
   #carritoCambiado() {
     this.#pintar();
-    const lineas = this.#lineas.map(({ productoId, nombre, precio, cantidad }) => ({
-      productoId,
-      nombre,
-      precio: this.#enMoneda(precio, productoId),
-      cantidad,
-    }));
+    const lineas = this.#lineasEnMoneda();
     const momento = new Date().toISOString();
     // cada evento lleva su propia copia: quien reciba uno no puede tocar lo que recibe el otro
     const copia = () => lineas.map((l) => ({ ...l }));
@@ -517,7 +545,8 @@ class UcjcCompra extends HTMLElement {
     const moneda = this.#moneda;
     // se apunta antes de emitir: Datos puede contestar con lista-pedidos-cambiada@1 en el acto
     this.#pedidoEnviado = pedidoId;
-    const lineas2 = lineas.map((l) => ({ ...l, precio: this.#enMoneda(l.precio, l.productoId) }));
+    const lineas2 = this.#lineasEnMoneda();
+    emitir(EVT_PED, detail);
     emitir(EVT_PED2, {
       pedidoId,
       usuarioId: detail.usuarioId,
@@ -527,8 +556,6 @@ class UcjcCompra extends HTMLElement {
       moneda,
       ...(this.#campana?.codigo ? { campaña: String(this.#campana.codigo) } : {}),
     });
-
-    emitir(EVT_PED, detail);
 
     const totalVisto = formatear(this.#totalEnMoneda(), this.#moneda);
     this.#lineas = [];
@@ -590,7 +617,7 @@ class UcjcCompra extends HTMLElement {
     const items = this.#lineas.length
       ? this.#lineas
           .map((l, i) => {
-            const precio = this.#enMoneda(l.precio, l.productoId);
+            const precio = this.#precioDe(l);
             const unit = l.descuento
               ? `<span class="tachado">${formatear(this.#enMoneda(l.precioOriginal, l.productoId), m)}</span>${l.cantidad} × <span class="desc">${formatear(precio, m)}</span><span class="dto">-${l.descuento}%</span>`
               : `${l.cantidad} × ${formatear(precio, m)}`;
