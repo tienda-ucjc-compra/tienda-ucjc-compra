@@ -405,12 +405,14 @@ describe('ucjc-compra', () => {
     };
     const ESCUCHADOS = [
       'ucjc:descubrimiento:anadir-al-carrito@1',
+      'ucjc:descubrimiento:anadir-al-carrito@2',
       'ucjc:identidad:sesion-cambiada@1',
       'ucjc:descubrimiento:campana-cambiada@1',
       'ucjc:descubrimiento:moneda-cambiada@1',
       'ucjc:identidad:preferencias-cambiadas@1',
       'ucjc:descubrimiento:seleccion-cambiada@1',
       'ucjc:datos:lista-pedidos-cambiada@1',
+      'ucjc:datos:lista-pedidos-cambiada@2',
     ];
     const confirmarPedido = (el) => {
       window.dispatchEvent(new CustomEvent('ucjc:identidad:sesion-cambiada@1', {
@@ -435,12 +437,15 @@ describe('ucjc-compra', () => {
       confirmarPedido(el);
       window.removeEventListener('ucjc:compra:pedido-confirmado@1', spy);
       expect(llamadas.emitir).toEqual([
-        'ucjc:compra:carrito-cambiado@1', // al cargar
-        'ucjc:compra:carrito-cambiado@1', // al añadir
+        'ucjc:compra:carrito-cambiado@2', // al cargar
+        'ucjc:compra:carrito-cambiado@1',
+        'ucjc:compra:carrito-cambiado@2', // al añadir
+        'ucjc:compra:carrito-cambiado@1',
         'ucjc:compra:checkout-iniciado@1',
         'ucjc:compra:pedido-confirmado@2',
         'ucjc:compra:pedido-confirmado@1',
-        'ucjc:compra:carrito-cambiado@1', // vacío tras confirmar
+        'ucjc:compra:carrito-cambiado@2', // vacío tras confirmar
+        'ucjc:compra:carrito-cambiado@1',
       ]);
       expect(Object.keys(spy.mock.calls[0][0].detail).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
     });
