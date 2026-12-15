@@ -357,7 +357,7 @@ describe('ucjc-compra', () => {
       expect(p2[0].creadoEn).toBe(p1[0].creadoEn);
     });
 
-    it('primero el @2 y después el @1 (Datos que oye los dos guarda el que tiene moneda)', () => {
+    it('primero el @1 y después el @2 (Datos B se queda con el último total, que tiene que ser el de la moneda)', () => {
       const orden = [];
       const o1 = () => orden.push('@1');
       const o2 = () => orden.push('@2');
@@ -368,7 +368,7 @@ describe('ucjc-compra', () => {
       confirmar();
       window.removeEventListener(PED1, o1);
       window.removeEventListener(PED2, o2);
-      expect(orden).toEqual(['@2', '@1']);
+      expect(orden).toEqual(['@1', '@2']);
     });
 
     it('sin sesión o sin líneas no se emite ninguno', () => {
@@ -442,8 +442,8 @@ describe('ucjc-compra', () => {
         'ucjc:compra:carrito-cambiado@2', // al añadir
         'ucjc:compra:carrito-cambiado@1',
         'ucjc:compra:checkout-iniciado@1',
-        'ucjc:compra:pedido-confirmado@2',
         'ucjc:compra:pedido-confirmado@1',
+        'ucjc:compra:pedido-confirmado@2',
         'ucjc:compra:carrito-cambiado@2', // vacío tras confirmar
         'ucjc:compra:carrito-cambiado@1',
       ]);

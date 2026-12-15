@@ -18,9 +18,14 @@
 
 ### Versión
 
-`v0.3.2`: contratos `v0.2.17` (incluidos los tres `@2` firmados el 14/12).
+`v0.3.3`: contratos `v0.2.17` (incluidos los tres `@2` firmados el 14/12).
 
-Cambios sobre `v0.3.1`:
+Cambios sobre `v0.3.2`:
+
+- El carrito y el pedido llevan el mismo precio que manda el catálogo en `anadir-al-carrito@2`. Antes, con Descubrimiento C en libras, se veían 16,68 £ en vez de 16,99 £.
+- `pedido-confirmado@1` se emite antes que el `@2`. Al revés, Datos B enseñaba el total en euros con la etiqueta de la otra moneda.
+
+Cambios de `v0.3.2` sobre `v0.3.1`:
 
 - Escucha `anadir-al-carrito@2` (con `moneda`), emite `carrito-cambiado@2` (con `moneda`) y escucha `lista-pedidos-cambiada@2` (con `causa` y `revision`).
 - Carrito mono-moneda: **una línea por producto**. Añadir el mismo producto en otra moneda suma la cantidad (19,99 € → 21,99 $ → 19,99 € deja una línea con cantidad 3). Si el precio cambia, la línea se queda con el último.
@@ -58,7 +63,7 @@ El carrito no distingue un precio rebajado de uno normal cuando una unidad ya es
 
 Probado en el shell `v0.3.22` con Identidad A y B, Descubrimiento A, B y C, y Datos B. Compra B y C no se han tocado.
 
-Los eventos no traen el precio original ni el cambio de la libra, así que Compra copia los de los catálogos (`src/rebajas.js`). Descubrimiento C usa otro cambio de libra y puede diferir en unos céntimos.
+Los eventos no traen el precio original ni el cambio de la libra, así que Compra copia los de los catálogos (`src/rebajas.js`). Descubrimiento A y C tienen precios distintos en libras: Compra reconoce cuál es con el primer añadido en libras. Hasta entonces, lo añadido en euros se pasa a libras con los precios de A, y con C puede diferir en unos céntimos.
 
 ## Cómo se publica (contrato de carga del shell)
 
@@ -78,4 +83,4 @@ Esta pieza exporta `{ nombre, version }` y registra su custom element al importa
 npm test
 ```
 
-Comprueban el custom element, el `export default`, el flujo de eventos `@1` y los tres contratos `@2` (`src/contratos-v2.test.js`), incluido el escenario de la camiseta.
+Comprueban el custom element, el `export default`, el flujo de eventos `@1` y los tres contratos `@2` (`src/contratos-v2.test.js`), incluido el escenario de la camiseta. `src/libras.test.js` comprueba que el precio del carrito es el que manda el catálogo.
